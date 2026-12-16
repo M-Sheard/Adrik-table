@@ -45,6 +45,9 @@ export function CombatScreen({ store }: { store: CharacterStore }) {
   const [openSpell, setOpenSpell] = useState<LibrarySpell | null>(null)
   const [abilityModal, setAbilityModal] = useState<Ability | null>(null)
   const [feature, setFeature] = useState<null | 'flare' | 'channel'>(null)
+  const [criticalHit, setCriticalHit] = useState(false)
+  const [tempChoice, setTempChoice] = useState(false)
+  const [concentrationCheck, setConcentrationCheck] = useState<number | null>(null)
   const maxHp = effectiveMaxHp(state)
   const hpRatio = maxHp > 0 ? state.currentHp / maxHp : 0
   const bar = hpRatio <= 0.25 ? 'hp-low' : hpRatio <= 0.5 ? 'hp-mid' : 'hp-ok'
@@ -130,11 +133,26 @@ export function CombatScreen({ store }: { store: CharacterStore }) {
         </div>
         {state.concentration.active ? (
           <p className="mt-2 text-sm">
-            Concentration save DC {concentrationSaveDc(amount)} if this damage is taken (2014: DC 10 or half damage).
+            If this damage is taken while concentrating, Constitution save DC {concentrationSaveDc(amount)} (2014: 10 or
+            half the damage). The app does not roll or decide the save for you.
           </p>
         ) : null}
+        {dying ? (
+          <label className="mt-2 flex min-h-12 items-center gap-2 text-sm">
+            <input type="checkbox" checked={criticalHit} onChange={(e) => setCriticalHit(e.target.checked)} />
+            Critical hit (two failed death saves at 0 HP)
+          </label>
+        ) : null}
         <div className="mt-3 grid grid-cols-2 gap-2">
-          <BigButton tone="danger" disabled={amount <= 0} onClick={() => store.damage(amount)}>
+          <BigButton
+            tone="danger"
+            disabled={amount <= 0}
+            onClick={() => {
+              const result = store.damage(amount, { critical: dying && criticalHit })
+              setCriticalHit(false)
+              if (result.concentrationDc != null) setConcentrationCheck(result.concentrationDc)
+            }}
+          >
             Take damage
           </BigButton>
           <BigButton tone="ok" disabled={amount <= 0} onClick={() => store.heal(amount)}>
@@ -147,10 +165,18 @@ export function CombatScreen({ store }: { store: CharacterStore }) {
           </BigButton>
         </div>
         <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-[#6a563d]">Temporary hit points</p>
+        <p className="text-sm panel-muted">2014: temporary HP do not stack. Keep the current amount or replace it.</p>
         <TextInput type="number" value={tempAmount} onChange={(v) => setTempAmount(Number(v) || 0)} />
         <div className="mt-2">
-          <BigButton tone="ink" disabled={tempAmount <= 0} onClick={() => store.addTempHp(state.tempHp + tempAmount)}>
-            Add temporary HP
+          <BigButton
+            tone="ink"
+            disabled={tempAmount <= 0}
+            onClick={() => {
+              if (state.tempHp > 0) setTempChoice(true)
+              else store.addTempHp(tempAmount, 'replace')
+            }}
+          >
+            Gain temporary HP
           </BigButton>
         </div>
       </Panel>
@@ -512,6 +538,10 @@ export function CombatScreen({ store }: { store: CharacterStore }) {
       </Collapsible>
 
       <Collapsible title="Exhaustion" badge={`${state.exhaustion}/6`}>
+        <p className="text-sm panel-muted">
+          The app tracks the exhaustion level. Disadvantage and speed changes are not applied automatically. Hit point
+          maximum is halved at level 4.
+        </p>
         <p className="text-sm">{EXHAUSTION_EFFECTS[state.exhaustion]}</p>
         <div className="mt-2 grid grid-cols-7 gap-1">
           {[0, 1, 2, 3, 4, 5, 6].map((level) => (
@@ -581,6 +611,66 @@ export function CombatScreen({ store }: { store: CharacterStore }) {
           </p>
         </Modal>
       ) : null}
+      {tempChoice ? (
+        <Modal title="Temporary hit points" onClose={() => setTempChoice(false)}>
+          <p className="mb-3 text-sm">
+            {state.identity.name} already has {state.tempHp} temporary HP. 2014 rules: keep that amount, or replace it
+            with {tempAmount}. They do not add together.
+          </p>
+          <div className="grid gap-2">
+            <BigButton
+              onClick={() => {
+                store.addTempHp(tempAmount, 'keep')
+                setTempChoice(false)
+              }}
+            >
+              Keep {state.tempHp}
+            </BigButton>
+            <BigButton
+              tone="ink"
+              onClick={() => {
+                store.addTempHp(tempAmount, 'replace')
+                setTempChoice(false)
+              }}
+            >
+              Replace with {tempAmount}
+            </BigButton>
+          </div>
+        </Modal>
+      ) : null}
+
+      {concentrationCheck != null ? (
+        <Modal title="Concentration" onClose={() => setConcentrationCheck(null)}>
+          <p className="mb-3 text-sm">
+            {state.identity.name} took damage while concentrating. Make a Constitution saving throw, DC{' '}
+            {concentrationCheck}. The app does not decide the result.
+          </p>
+          <div className="grid gap-2">
+            <BigButton
+              onClick={() => {
+                setLastRoll(
+                  rollWithBonus(savingThrowBonus(state, 'con'), 'normal', Math.random, 'Constitution (concentration)'),
+                )
+              }}
+            >
+              Roll Constitution save
+            </BigButton>
+            <BigButton tone="ok" onClick={() => setConcentrationCheck(null)}>
+              Saved — keep concentrating
+            </BigButton>
+            <BigButton
+              tone="danger"
+              onClick={() => {
+                store.dropConcentration()
+                setConcentrationCheck(null)
+              }}
+            >
+              Failed — drop concentration
+            </BigButton>
+          </div>
+        </Modal>
+      ) : null}
+
       {feature === 'channel' ? (
         <Modal title="Channel Divinity" onClose={() => setFeature(null)}>
           <p className="text-sm">

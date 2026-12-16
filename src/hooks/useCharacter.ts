@@ -3,6 +3,7 @@ import { createDefaultAdrik, type NewCharacterDraft } from '../data/defaults.ts'
 import {
   calculatedEquipmentAc,
   calculatedSpeed,
+  concentrationSaveDc,
   effectiveAbilityMod,
 } from '../logic/calculations.ts'
 import {
@@ -11,20 +12,23 @@ import {
   applyHitDieHeal,
   applyLongRest,
   applyShortRest,
+  applyTempHp,
   beginTurn,
   dropConcentration,
   restoreHitDie,
   restoreSpellSlot,
   restoreUse,
-  setTempHp,
   spendHitDie,
   spendSpellSlot,
   spendUse,
   startConcentration,
   toggleAction,
   clampExhaustion,
-  applyDeathSave,
+  applyDeathSaveToCharacter,
+  type DamageApplyOptions,
+  type TempHpChoice,
 } from '../logic/resources.ts'
+import { exportLibraryBackup, inspectBackupText, mergeLibraries, validateLibraryBackup } from '../logic/backup.ts'
 import { applyLevelUp, type LevelUpApply } from '../logic/progression.ts'
 import { toggleCantrip, togglePrepared } from '../logic/spellbook.ts'
 import {
@@ -38,7 +42,6 @@ import {
   selectCharacter,
 } from '../logic/characterLibrary.ts'
 import { exportBackup, loadLibrary, saveLibrary } from '../logic/storage.ts'
-import { validateBackup } from '../logic/validate.ts'
 import type {
   ActionEconomy,
   CharacterRecord,
@@ -68,8 +71,8 @@ function persistLibrary(
   try {
     setSavedAt(saveLibrary(next))
     setSaveError(null)
-  } catch {
-    setSaveError('Could not save to this device.')
+  } catch (error) {
+    setSaveError(error instanceof Error ? error.message : 'Could not save to this device.')
   }
 }
 
@@ -79,6 +82,8 @@ export function useCharacter() {
   const [savedAt, setSavedAt] = useState<string | null>(initial.savedAt)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [corrupt, setCorrupt] = useState(initial.corrupt)
+  const [corruptRaw, setCorruptRaw] = useState<string | null>(initial.corruptRaw)
+  const [loadErrors, setLoadErrors] = useState<string[]>(initial.errors)
   const [undo, setUndo] = useState<CharacterState[]>([])
 
   const activeRecord = library.characters.find((record) => record.id === library.activeCharacterId)
@@ -139,10 +144,17 @@ export function useCharacter() {
   }, [library, persist])
 
   const damage = useCallback(
-    (amount: number) => {
-      patch((current) => applyDamageToCharacter(current, amount), true)
+    (amount: number, options: DamageApplyOptions = {}) => {
+      const concentrating = state.concentration.active && amount > 0
+      const wouldStayConscious =
+        applyDamageToCharacter(state, amount, options).currentHp > 0
+      patch((current) => applyDamageToCharacter(current, amount, options), true)
+      if (concentrating && wouldStayConscious) {
+        return { concentrationDc: concentrationSaveDc(amount) }
+      }
+      return { concentrationDc: null as number | null }
     },
-    [patch],
+    [patch, state],
   )
 
   const heal = useCallback(
@@ -157,8 +169,8 @@ export function useCharacter() {
   }, [patch])
 
   const addTempHp = useCallback(
-    (amount: number) => {
-      patch((current) => ({ ...current, tempHp: setTempHp(amount) }), true)
+    (amount: number, choice: TempHpChoice = 'replace') => {
+      patch((current) => ({ ...current, tempHp: applyTempHp(current.tempHp, amount, choice) }), true)
     },
     [patch],
   )
@@ -249,34 +261,59 @@ export function useCharacter() {
   }, [patch])
 
   const importBackup = useCallback((text: string) => {
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      return { ok: false as const, errors: ['That file is not valid JSON.'] }
+    const inspected = inspectBackupText(text)
+    if (inspected.kind === 'invalid') return { ok: false as const, errors: inspected.errors }
+    if (inspected.kind === 'library') {
+      return { ok: false as const, errors: ['That file is a full library backup. Import it from the character list.'] }
     }
-    const result = validateBackup(parsed)
-    if (!result.ok) return result
-    commit(result.character, true)
-    return result
+    commit(inspected.character, true)
+    return { ok: true as const, character: inspected.character }
   }, [commit])
 
   const importAsNewCharacter = useCallback((text: string) => {
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      return { ok: false as const, errors: ['That file is not valid JSON.'] }
+    const inspected = inspectBackupText(text)
+    if (inspected.kind === 'invalid') return { ok: false as const, errors: inspected.errors }
+    if (inspected.kind === 'library') {
+      return { ok: false as const, errors: ['That file is a full library backup. Use Restore library on this screen.'] }
     }
-    const result = validateBackup(parsed)
-    if (!result.ok) return result
-    const next = addImportedCharacter(library, result.character)
+    const next = addImportedCharacter(library, inspected.character)
     setUndo([])
     setCorrupt(false)
     setLibrary(next)
     persist(next)
-    return result
+    return { ok: true as const, character: inspected.character }
   }, [library, persist])
+
+  const inspectLibraryFile = useCallback((text: string) => inspectBackupText(text), [])
+
+  const restoreLibraryBackup = useCallback((text: string) => {
+    const inspected = inspectBackupText(text)
+    if (inspected.kind !== 'library') {
+      return { ok: false as const, errors: inspected.kind === 'invalid' ? inspected.errors : ['That file is not a full library backup.'] }
+    }
+    const result = validateLibraryBackup(inspected.backup)
+    if (!result.ok) return result
+    setUndo([])
+    setCorrupt(false)
+    setCorruptRaw(null)
+    setLoadErrors([])
+    commitLibrary(result.library)
+    return { ok: true as const, library: result.library }
+  }, [commitLibrary])
+
+  const mergeLibraryBackup = useCallback((text: string) => {
+    const inspected = inspectBackupText(text)
+    if (inspected.kind !== 'library') {
+      return { ok: false as const, errors: inspected.kind === 'invalid' ? inspected.errors : ['That file is not a full library backup.'] }
+    }
+    const result = validateLibraryBackup(inspected.backup)
+    if (!result.ok) return result
+    const next = mergeLibraries(library, result.library)
+    setUndo([])
+    setCorrupt(false)
+    commitLibrary(next)
+    return { ok: true as const, library: next }
+  }, [commitLibrary, library])
 
   const resetDefault = useCallback(() => {
     if (library.activeCharacterId !== ADRIK_LOCAL_ID) return
@@ -291,10 +328,14 @@ export function useCharacter() {
   const keepCorruptDefault = useCallback(() => {
     const next = replaceActiveState(library, createDefaultAdrik())
     setCorrupt(false)
+    setCorruptRaw(null)
+    setLoadErrors([])
     setUndo([])
     setLibrary(next)
     persist(next)
   }, [library, persist])
+
+  const exportCorruptRaw = useCallback(() => corruptRaw, [corruptRaw])
 
   const openCharacter = useCallback(
     (id: string) => applyLibraryOp(selectCharacter(library, id)),
@@ -336,6 +377,7 @@ export function useCharacter() {
     savedAt,
     saveError,
     corrupt,
+    loadErrors,
     canUndo: undo.length > 0,
     acInfo,
     speedCalc,
@@ -372,15 +414,7 @@ export function useCharacter() {
         true,
       ),
     recordDeathSave: (outcome: DeathSaveOutcome) =>
-      patch((current) => {
-        const deathSaves = applyDeathSave(current.deathSaves, outcome)
-        const revived = outcome.kind === 'critical-success'
-        return {
-          ...current,
-          deathSaves,
-          currentHp: revived ? Math.max(1, current.currentHp) : current.currentHp,
-        }
-      }, true),
+      patch((current) => applyDeathSaveToCharacter(current, outcome), true),
     resetDeathSaves: () => patch((current) => ({ ...current, deathSaves: { ...EMPTY_DEATH_SAVES } }), true),
     addEffect: (effect: CombatEffect) =>
       patch((current) => ({ ...current, effects: [...current.effects, effect] })),
@@ -451,8 +485,13 @@ export function useCharacter() {
       })),
     importBackup,
     importAsNewCharacter,
+    inspectLibraryFile,
+    restoreLibraryBackup,
+    mergeLibraryBackup,
     exportText: () => exportBackup(state, savedAt ?? new Date().toISOString()),
+    exportLibraryText: () => exportLibraryBackup(library, savedAt ?? new Date().toISOString()),
     exportCharacterText,
+    exportCorruptRaw,
     openCharacter,
     makeCharacter,
     copyCharacter,

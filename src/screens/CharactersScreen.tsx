@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
-import { BigButton, Field, Panel, TextInput } from '../components/ui.tsx'
+import { BigButton, Field, Modal, Panel, TextInput } from '../components/ui.tsx'
 import type { CharacterStore } from '../hooks/useCharacter.ts'
 import { characterFileName } from '../logic/characterLibrary.ts'
+import type { LibraryBackupSummary } from '../logic/backup.ts'
 import type { CharacterRecord } from '../types.ts'
 
 function portraitLetter(name: string): string {
@@ -44,6 +45,11 @@ export function CharactersScreen({
   const [level, setLevel] = useState('1')
   const [message, setMessage] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
+  const libraryFileRef = useRef<HTMLInputElement>(null)
+  const [libraryPreview, setLibraryPreview] = useState<{
+    text: string
+    summary: LibraryBackupSummary
+  } | null>(null)
   const active = store.library.characters.filter((record) => !record.archived)
   const archived = store.library.characters.filter((record) => record.archived)
 
@@ -153,6 +159,93 @@ export function CharactersScreen({
           </BigButton>
         </div>
       </Panel>
+
+      <Panel>
+        <h2 className="text-2xl">Full library backup</h2>
+        <p className="text-sm panel-muted">
+          Export every character, including archived sheets. Restore replaces this device’s library after you confirm.
+          Merge keeps existing sheets and adds the backup’s characters (duplicate ids get new ids).
+        </p>
+        <div className="mt-3 grid gap-2">
+          <BigButton
+            onClick={() => {
+              const blob = new Blob([store.exportLibraryText()], { type: 'application/json' })
+              const url = URL.createObjectURL(blob)
+              const a = document.createElement('a')
+              a.href = url
+              a.download = 'adrik-table-library.json'
+              a.click()
+              URL.revokeObjectURL(url)
+            }}
+          >
+            Export all characters
+          </BigButton>
+          <BigButton tone="ink" onClick={() => libraryFileRef.current?.click()}>
+            Restore or merge a library
+          </BigButton>
+          <input
+            ref={libraryFileRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={async (e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ''
+              if (!file) return
+              const text = await file.text()
+              const inspected = store.inspectLibraryFile(text)
+              if (inspected.kind !== 'library') {
+                fail(inspected.kind === 'invalid' ? inspected.errors.join(' ') : 'That file is not a full library backup.')
+                return
+              }
+              setLibraryPreview({ text, summary: inspected.summary })
+            }}
+          />
+        </div>
+      </Panel>
+
+      {libraryPreview ? (
+        <Modal title="Library backup" onClose={() => setLibraryPreview(null)}>
+          <p className="text-sm">
+            {libraryPreview.summary.characterCount} characters
+            {libraryPreview.summary.archivedCount
+              ? ` (${libraryPreview.summary.archivedCount} archived)`
+              : ''}
+            . Active: {libraryPreview.summary.activeName}.
+          </p>
+          <ul className="mt-2 list-disc pl-5 text-sm">
+            {libraryPreview.summary.names.map((name) => (
+              <li key={name}>{name}</li>
+            ))}
+          </ul>
+          <p className="mt-3 text-sm">Nothing is changed until you choose Restore or Merge.</p>
+          <div className="mt-3 grid gap-2">
+            <BigButton
+              tone="danger"
+              onClick={() => {
+                const result = store.restoreLibraryBackup(libraryPreview.text)
+                setLibraryPreview(null)
+                if (!result.ok) fail(result.errors.join(' '))
+                else onOpen()
+              }}
+            >
+              Restore (replace this device)
+            </BigButton>
+            <BigButton
+              onClick={() => {
+                const result = store.mergeLibraryBackup(libraryPreview.text)
+                setLibraryPreview(null)
+                if (!result.ok) fail(result.errors.join(' '))
+              }}
+            >
+              Merge (keep current characters)
+            </BigButton>
+            <BigButton tone="ink" onClick={() => setLibraryPreview(null)}>
+              Cancel
+            </BigButton>
+          </div>
+        </Modal>
+      ) : null}
 
       <Panel>
         <h2 className="text-2xl">Import as a new character</h2>

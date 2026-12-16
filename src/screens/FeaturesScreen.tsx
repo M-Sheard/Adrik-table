@@ -4,6 +4,7 @@ import type { CharacterStore } from '../hooks/useCharacter.ts'
 import { destroyUndeadCr, effectiveAbilityMod, effectiveSpellSaveDc, formatMod } from '../logic/calculations.ts'
 import { rollFormula } from '../logic/dice.ts'
 import { hitDieHealing } from '../logic/resources.ts'
+import { isLightDomain } from '../logic/identity.ts'
 
 export function FeaturesScreen({ store }: { store: CharacterStore }) {
   const { state } = store
@@ -91,6 +92,7 @@ export function FeaturesScreen({ store }: { store: CharacterStore }) {
         </div>
       </Panel>
 
+      {isLightDomain(state) ? (
       <Panel>
         <h2 className="text-2xl">Radiance of the Dawn</h2>
         <p className="text-sm font-semibold">Channel Divinity option · Action</p>
@@ -112,6 +114,7 @@ export function FeaturesScreen({ store }: { store: CharacterStore }) {
           I used Radiance of the Dawn (spend Channel Divinity)
         </BigButton>
       </Panel>
+      ) : null}
       </>
       ) : null}
 
@@ -141,7 +144,8 @@ export function FeaturesScreen({ store }: { store: CharacterStore }) {
             Hit Dice {diceLeft}/{state.hitDice.max} d{state.hitDice.die} remaining
           </p>
           <p className="text-sm panel-muted">
-            Short rest: each spent die heals 1d{state.hitDice.die} {formatMod(conMod)} (Constitution). Average 5
+            Short rest: each spent die heals 1d{state.hitDice.die} {formatMod(conMod)} (Constitution). Average{' '}
+            {Math.floor(state.hitDice.die / 2) + 1}
             {formatMod(conMod)}.
           </p>
           <label className="mt-2 block text-sm">
@@ -181,11 +185,11 @@ export function FeaturesScreen({ store }: { store: CharacterStore }) {
       {rest === 'short' ? (
         <Modal title="Short rest" onClose={() => setRest(null)}>
           <ul className="mb-4 list-disc space-y-1 pl-5 text-sm">
-            <li>Restore Channel Divinity</li>
+            {state.channelDivinity.max > 0 ? <li>Restore Channel Divinity</li> : null}
             <li>Do not restore spell slots</li>
-            <li>Do not restore Warding Flare</li>
+            {state.wardingFlare.max > 0 ? <li>Do not restore Warding Flare</li> : null}
             <li>Hit Dice stay as they are until you spend them below</li>
-            <li>Custom resources that recharge on a short rest are restored</li>
+            <li>Custom resources that recharge on a short rest are restored. Manual-only trackers are left alone.</li>
           </ul>
           <BigButton
             onClick={() => {
@@ -202,13 +206,13 @@ export function FeaturesScreen({ store }: { store: CharacterStore }) {
         <Modal title="Long rest" onClose={() => setRest(null)}>
           <ul className="mb-4 list-disc space-y-1 pl-5 text-sm">
             <li>Restore all spell slots</li>
-            <li>Restore Warding Flare</li>
-            <li>Restore Channel Divinity</li>
+            {state.wardingFlare.max > 0 ? <li>Restore Warding Flare</li> : null}
+            {state.channelDivinity.max > 0 ? <li>Restore Channel Divinity</li> : null}
             <li>Temporary HP becomes 0</li>
-            <li>Current HP becomes maximum HP</li>
+            <li>Current HP becomes maximum HP if you choose full HP</li>
             <li>Regain half of total Hit Dice (minimum 1)</li>
             <li>Reduce exhaustion by 1</li>
-            <li>Restore custom resources that recharge on a long rest or at dawn</li>
+            <li>Restore custom resources that recharge on a long rest or at dawn. Manual-only trackers stay spent.</li>
             <li>Prepared spells, equipment and notes stay as they are</li>
             <li>Concentration is not dropped unless you tick the box</li>
           </ul>

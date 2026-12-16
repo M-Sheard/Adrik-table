@@ -15,6 +15,7 @@ import {
 import { previewLevelUp, xpToNextLevel } from '../logic/progression.ts'
 import { ABILITIES, ABILITY_LABELS, SKILLS } from '../types.ts'
 import { characterFileName } from '../logic/characterLibrary.ts'
+import { ADRIK_LOCAL_ID } from '../types.ts'
 import type { Ability, CustomResource, Equipment, ExtraWeapon, ResourceRecharge } from '../types.ts'
 
 export function CharacterScreen({ store }: { store: CharacterStore }) {
@@ -364,19 +365,34 @@ export function CharacterScreen({ store }: { store: CharacterStore }) {
       <Collapsible title="Equipment" defaultOpen>
         <p className="text-sm">Attuned items: {attuned}/3 (2014 limit).</p>
         <div className="rounded-lg border border-[#c9b17a] bg-[#f7efdc] p-3 text-sm">
-          <p>
-            <strong>Confirmed AC is 18</strong> and is currently {state.overrides.ac ? 'locked as an override' : 'using the equipment formula'}.
-          </p>
+          {store.activeCharacterId === ADRIK_LOCAL_ID ? (
+            <p>
+              <strong>Confirmed AC is 18</strong> and is currently {state.overrides.ac ? 'locked as an override' : 'using the equipment formula'}.
+            </p>
+          ) : (
+            <p>
+              Armour Class is currently {state.overrides.ac ? `overridden at ${state.ac}` : `calculated from equipment as ${store.acInfo.total}`}.
+            </p>
+          )}
           <p className="mt-1">
             Equipped gear calculates as {store.acInfo.total}: {store.acInfo.breakdown.join('; ')}.
           </p>
           <div className="mt-3 grid grid-cols-2 gap-2">
-            <BigButton
-              tone="gold"
-              onClick={() => store.patch((c) => ({ ...c, overrides: { ...c.overrides, ac: true }, ac: 18 }))}
-            >
-              Keep AC 18
-            </BigButton>
+            {store.activeCharacterId === ADRIK_LOCAL_ID ? (
+              <BigButton
+                tone="gold"
+                onClick={() => store.patch((c) => ({ ...c, overrides: { ...c.overrides, ac: true }, ac: 18 }))}
+              >
+                Keep AC 18
+              </BigButton>
+            ) : (
+              <BigButton
+                tone="gold"
+                onClick={() => store.patch((c) => ({ ...c, overrides: { ...c.overrides, ac: true } }))}
+              >
+                Keep this AC
+              </BigButton>
+            )}
             <BigButton
               tone="ink"
               onClick={() =>
@@ -517,19 +533,28 @@ export function CharacterScreen({ store }: { store: CharacterStore }) {
           <div className="max-h-[70vh] space-y-3 overflow-y-auto text-sm">
             <p>Nothing is applied until you confirm.</p>
             <ul className="list-disc space-y-1 pl-5">
-              <li>Hit Dice become {preview.hitDiceMax}d8</li>
-              <li>Prepared cleric spells: {preview.preparedLimit}</li>
-              <li>Cantrips known: {preview.cantrips}</li>
-              <li>Channel Divinity: {preview.channelMax}/rest</li>
-              <li>Warding Flare: {preview.flareMax} uses</li>
-              <li>Destroy Undead CR {preview.destroyUndead}</li>
-              <li>
-                Spell slots:{' '}
-                {([1, 2, 3, 4, 5, 6, 7, 8, 9] as const)
-                  .filter((level) => preview.spellSlots[level].max > 0)
-                  .map((level) => `L${level} ${preview.spellSlots[level].max}`)
-                  .join(', ')}
-              </li>
+              {preview.automatedClass === 'manual' ? (
+                <li>
+                  {state.identity.className || 'This class'} is not fully automated. Hit Dice become {preview.hitDiceMax}d
+                  {preview.hitDie}. Spell slots and class resources stay as you have them unless you edit them yourself.
+                </li>
+              ) : (
+                <>
+                  <li>Hit Dice become {preview.hitDiceMax}d{preview.hitDie}</li>
+                  <li>Prepared cleric spells: {preview.preparedLimit}</li>
+                  <li>Cantrips known: {preview.cantrips}</li>
+                  <li>Channel Divinity: {preview.channelMax}/rest</li>
+                  {preview.flareMax > 0 ? <li>Warding Flare: {preview.flareMax} uses</li> : null}
+                  <li>Destroy Undead CR {preview.destroyUndead}</li>
+                  <li>
+                    Spell slots:{' '}
+                    {([1, 2, 3, 4, 5, 6, 7, 8, 9] as const)
+                      .filter((level) => preview.spellSlots[level].max > 0)
+                      .map((level) => `L${level} ${preview.spellSlots[level].max}`)
+                      .join(', ')}
+                  </li>
+                </>
+              )}
               {preview.asi ? <li>Ability Score Improvement at this level</li> : null}
               {preview.features.map((feature) => (
                 <li key={feature}>{feature}</li>
