@@ -2,7 +2,7 @@
 
 Frozen Dungeons & Dragons 5e (2014) companion for real game nights. Built first for **Adrik Frostbeard**, a level 5 Hill Dwarf Light Domain Cleric, and now holds other characters on the same phone.
 
-This is the table edition. It stays local: no accounts, no cloud, no shared campaigns. Continuing platform work lives in the **adrik-companion** repository, not here.
+This is the table edition: [github.com/M-Sheard/Adrik-table](https://github.com/M-Sheard/Adrik-table). It stays local — no accounts, no cloud, no shared campaigns. Continuing platform work lives in [Adrik-companion](https://github.com/M-Sheard/Adrik-companion), not here.
 
 ## What you can do
 
