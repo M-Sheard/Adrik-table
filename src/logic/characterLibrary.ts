@@ -83,10 +83,18 @@ function parseRecord(raw: unknown, errors: string[], index: number): CharacterRe
     errors.push(`Character ${index + 1} is not an object.`)
     return null
   }
-  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id : `character-${index}`
+  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id : ''
+  if (!id) {
+    errors.push(`Character ${index + 1} is missing an id.`)
+    return null
+  }
   const stateRaw = raw.state ?? raw.character
-  const parsed = parseCharacter(stateRaw, errors)
-  if (!parsed) return null
+  const recordErrors: string[] = []
+  const parsed = parseCharacter(stateRaw, recordErrors)
+  if (!parsed || recordErrors.length) {
+    errors.push(...(recordErrors.length ? recordErrors : [`Character ${index + 1} could not be read.`]))
+    return null
+  }
   const state = migrateCharacter(parsed)
   const createdAt = typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString()
   return {
@@ -101,12 +109,23 @@ function parseRecord(raw: unknown, errors: string[], index: number): CharacterRe
   }
 }
 
+const LIBRARY_FORMATS = new Set([LIBRARY_FORMAT, 'adrik-table-library'])
+
 export function parseLibrary(raw: unknown, errors: string[]): LocalCharacterLibrary | null {
   if (!isRecord(raw)) {
     errors.push('That file is not a character library.')
     return null
   }
-  if (raw.format !== LIBRARY_FORMAT || !Array.isArray(raw.characters)) return null
+  if (!LIBRARY_FORMATS.has(String(raw.format)) || !Array.isArray(raw.characters)) {
+    if (isRecord(raw) && raw.format != null && !LIBRARY_FORMATS.has(String(raw.format))) {
+      errors.push('This file is not an Adrik Table character library.')
+    }
+    return null
+  }
+  if (typeof raw.formatVersion === 'number' && raw.formatVersion > LIBRARY_FORMAT_VERSION) {
+    errors.push(`Unsupported library version (${String(raw.formatVersion)}).`)
+    return null
+  }
   if (raw.characters.length === 0) {
     errors.push('The library has no characters.')
     return null
@@ -115,23 +134,23 @@ export function parseLibrary(raw: unknown, errors: string[]): LocalCharacterLibr
   const seen = new Set<string>()
   for (let index = 0; index < raw.characters.length; index += 1) {
     const record = parseRecord(raw.characters[index], errors, index)
-    if (!record) continue
+    if (!record) return null
     if (seen.has(record.id)) {
       errors.push(`Duplicate character id ${record.id}.`)
-      continue
+      return null
     }
     seen.add(record.id)
     characters.push(record)
   }
-  if (!characters.length) return null
-  const activeCharacterId =
-    typeof raw.activeCharacterId === 'string' && seen.has(raw.activeCharacterId)
-      ? raw.activeCharacterId
-      : characters[0].id
+  if (errors.length || !characters.length) return null
+  if (typeof raw.activeCharacterId !== 'string' || !seen.has(raw.activeCharacterId)) {
+    errors.push('The active character is missing or does not match a saved id.')
+    return null
+  }
   return ensureActive({
     format: LIBRARY_FORMAT,
     formatVersion: LIBRARY_FORMAT_VERSION,
-    activeCharacterId,
+    activeCharacterId: raw.activeCharacterId,
     characters,
   })
 }
@@ -153,7 +172,10 @@ export function libraryFromLegacyPayload(raw: unknown, savedAt?: string): {
   const wrapper = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const payload = wrapper.character ?? raw
   const character = parseCharacter(payload, errors)
-  const state = character ? migrateCharacter(character) : createDefaultAdrik()
+  if (!character || errors.length) {
+    return { library: emptyAdrikLibrary(savedAt), fromLegacy: true, errors }
+  }
+  const state = migrateCharacter(character)
   const timestamp =
     typeof wrapper.savedAt === 'string' ? wrapper.savedAt : savedAt ?? new Date().toISOString()
   const record = wrapCharacter(state, {
@@ -169,7 +191,7 @@ export function libraryFromLegacyPayload(raw: unknown, savedAt?: string): {
       characters: [record],
     },
     fromLegacy: true,
-    errors,
+    errors: [],
   }
 }
 

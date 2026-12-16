@@ -12,6 +12,7 @@ import {
   preparedSpellLimit,
   wardingFlareMax,
 } from './calculations.ts'
+import { hitDieForClass, isCleric, isLightDomain } from './identity.ts'
 
 /** 2014 PHB experience points needed to reach each level. */
 export const XP_FOR_LEVEL: Record<number, number> = {
@@ -71,6 +72,7 @@ export type LevelUpPreview = {
   to: number
   spellSlots: SpellSlots
   hitDiceMax: number
+  hitDie: number
   channelMax: number
   flareMax: number
   preparedLimit: number
@@ -80,6 +82,7 @@ export type LevelUpPreview = {
   features: string[]
   hpAverage: number
   hpFormula: string
+  automatedClass: 'cleric' | 'manual'
 }
 
 export function previewLevelUp(state: CharacterState, toLevel?: number): LevelUpPreview | null {
@@ -88,20 +91,53 @@ export function previewLevelUp(state: CharacterState, toLevel?: number): LevelUp
   if (to <= from || to > 20) return null
   const conMod = effectiveAbilityMod(state, 'con')
   const wisMod = effectiveAbilityMod(state, 'wis')
+  const hitDie = state.hitDice.die || hitDieForClass(state.identity.className)
+  const hillDwarf = state.identity.race.toLowerCase().includes('hill dwarf')
+  if (!isCleric(state)) {
+    const averageDie = Math.floor(hitDie / 2) + 1
+    return {
+      from,
+      to,
+      spellSlots: state.spellSlots,
+      hitDiceMax: to,
+      hitDie,
+      channelMax: state.channelDivinity.max,
+      flareMax: state.wardingFlare.max,
+      preparedLimit: 0,
+      cantrips: 0,
+      destroyUndead: '—',
+      asi: hasAsiAtLevel(to),
+      features: [
+        'This class is not automated. Enter HP gained and any features yourself.',
+        ...(hasAsiAtLevel(to) ? ['Ability Score Improvement (record what you took)'] : []),
+      ],
+      hpAverage: Math.max(1, averageDie + conMod + (hillDwarf ? 1 : 0)),
+      hpFormula: `1d${hitDie} ${conMod >= 0 ? '+' : ''}${conMod}${hillDwarf ? ' + 1 (Hill Dwarf)' : ''} — enter the result`,
+      automatedClass: 'manual',
+    }
+  }
   return {
     from,
     to,
     spellSlots: clericSpellSlotsForLevel(to),
     hitDiceMax: to,
+    hitDie,
     channelMax: channelDivinityMax(to),
-    flareMax: wardingFlareMax(wisMod),
+    flareMax: isLightDomain(state) ? wardingFlareMax(wisMod) : state.wardingFlare.max,
     preparedLimit: to + wisMod,
     cantrips: clericCantripsKnown(to),
     destroyUndead: destroyUndeadCr(to),
     asi: hasAsiAtLevel(to),
-    features: featuresGainedAtLevel(to),
-    hpAverage: hillDwarfHpOnLevelUp(conMod, averageClericHitDie()),
-    hpFormula: `1d8 ${conMod >= 0 ? '+' : ''}${conMod} + 1 (Hill Dwarf)`,
+    features: isLightDomain(state)
+      ? featuresGainedAtLevel(to)
+      : featuresGainedAtLevel(to).filter((item) => !item.includes('Warding Flare') && !item.includes('Radiance') && !item.includes('Corona')),
+    hpAverage: hillDwarf
+      ? hillDwarfHpOnLevelUp(conMod, averageClericHitDie())
+      : Math.max(1, averageClericHitDie() + conMod),
+    hpFormula: hillDwarf
+      ? `1d8 ${conMod >= 0 ? '+' : ''}${conMod} + 1 (Hill Dwarf)`
+      : `1d8 ${conMod >= 0 ? '+' : ''}${conMod}`,
+    automatedClass: 'cleric',
   }
 }
 
@@ -125,26 +161,29 @@ export function applyLevelUp(state: CharacterState, apply: LevelUpApply): Charac
     asi: apply.asiNotes,
     features: preview.features.join('; '),
   }
-  return {
+  const next: CharacterState = {
     ...state,
     identity: { ...state.identity, level: preview.to },
     maxHp,
     currentHp: Math.min(maxHp, state.currentHp + hpGained),
-    spellSlots: mergeSpellSlotMaxes(state.spellSlots, preview.spellSlots),
-    hitDice: { ...state.hitDice, max: preview.hitDiceMax },
-    channelDivinity: {
-      max: preview.channelMax,
-      used: Math.min(state.channelDivinity.used, preview.channelMax),
-    },
-    wardingFlare: {
-      max: preview.flareMax,
-      used: Math.min(state.wardingFlare.used, preview.flareMax),
-    },
+    hitDice: { ...state.hitDice, die: preview.hitDie, max: preview.hitDiceMax },
     progression: {
       ...state.progression,
       history: [...state.progression.history, record],
     },
   }
+  if (preview.automatedClass === 'cleric') {
+    next.spellSlots = mergeSpellSlotMaxes(state.spellSlots, preview.spellSlots)
+    next.channelDivinity = {
+      max: preview.channelMax,
+      used: Math.min(state.channelDivinity.used, preview.channelMax),
+    }
+    next.wardingFlare = {
+      max: preview.flareMax,
+      used: Math.min(state.wardingFlare.used, preview.flareMax),
+    }
+  }
+  return next
 }
 
 export function preparedLimitForLevel(level: number, wisMod: number): number {

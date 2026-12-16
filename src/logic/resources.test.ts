@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { createDefaultAdrik } from '../data/defaults.ts'
-import { EMPTY_CONCENTRATION } from '../types.ts'
+import { EMPTY_CONCENTRATION, EMPTY_DEATH_SAVES } from '../types.ts'
 import {
   applyDamage,
   applyDamageToCharacter,
+  applyDeathSave,
+  applyDeathSaveToCharacter,
   applyHeal,
   applyHealToCharacter,
   applyHitDieHeal,
   applyLongRest,
   applyShortRest,
+  applyTempHp,
   beginTurn,
   hitDieHealing,
   remainingSlots,
@@ -18,6 +21,8 @@ import {
   startConcentration,
   wouldReplaceConcentration,
 } from './resources.ts'
+import { interpretDeathSave } from './dice.ts'
+import { concentrationSaveDc } from './calculations.ts'
 
 describe('hit points', () => {
   it('reduces current HP', () => {
@@ -125,6 +130,26 @@ describe('hit dice healing', () => {
   })
 })
 
+describe('temporary HP (2014, no stacking)', () => {
+  it('applies when there is none', () => {
+    expect(applyTempHp(0, 8, 'replace')).toBe(8)
+  })
+
+  it('keeps the existing amount when asked', () => {
+    expect(applyTempHp(10, 4, 'keep')).toBe(10)
+    expect(applyTempHp(10, 20, 'keep')).toBe(10)
+  })
+
+  it('replaces with a lower or higher amount when asked', () => {
+    expect(applyTempHp(10, 4, 'replace')).toBe(4)
+    expect(applyTempHp(10, 20, 'replace')).toBe(20)
+  })
+
+  it('uses temporary HP before ordinary HP', () => {
+    expect(applyDamage(38, 8, 5)).toEqual({ currentHp: 38, tempHp: 3, overflow: 0 })
+  })
+})
+
 describe('death saves and damage at 0 HP', () => {
   it('starts death saves when reduced to 0', () => {
     const adrik = createDefaultAdrik()
@@ -149,6 +174,57 @@ describe('death saves and damage at 0 HP', () => {
     expect(next.currentHp).toBe(5)
     expect(next.deathSaves.successes).toBe(0)
     expect(next.deathSaves.failures).toBe(0)
+  })
+
+  it('treats a natural 20 as 1 HP and a cleared death-save track', () => {
+    const adrik = createDefaultAdrik()
+    adrik.currentHp = 0
+    adrik.deathSaves = { successes: 1, failures: 1, stable: false }
+    const next = applyDeathSaveToCharacter(adrik, interpretDeathSave([20], 20))
+    expect(next.currentHp).toBe(1)
+    expect(next.deathSaves).toEqual(EMPTY_DEATH_SAVES)
+  })
+
+  it('treats a natural 1 as two failures', () => {
+    const saves = applyDeathSave(EMPTY_DEATH_SAVES, interpretDeathSave([1], 1))
+    expect(saves.failures).toBe(2)
+    expect(saves.successes).toBe(0)
+  })
+
+  it('stabilizes on three successes and dies on three failures', () => {
+    let saves = EMPTY_DEATH_SAVES
+    saves = applyDeathSave(saves, { kind: 'success', rolls: [12], result: 12 })
+    saves = applyDeathSave(saves, { kind: 'success', rolls: [12], result: 12 })
+    saves = applyDeathSave(saves, { kind: 'success', rolls: [12], result: 12 })
+    expect(saves.stable).toBe(true)
+    expect(saves.successes).toBe(3)
+    const dead = applyDeathSave(EMPTY_DEATH_SAVES, { kind: 'critical-failure', rolls: [1], result: 1 })
+    const dead2 = applyDeathSave(dead, { kind: 'failure', rolls: [5], result: 5 })
+    expect(dead2.failures).toBe(3)
+    expect(dead2.stable).toBe(false)
+  })
+
+  it('counts a critical hit at 0 HP as two failed death saves', () => {
+    const adrik = createDefaultAdrik()
+    adrik.currentHp = 0
+    const next = applyDamageToCharacter(adrik, 4, { critical: true })
+    expect(next.deathSaves.failures).toBe(2)
+  })
+})
+
+describe('concentration save DC', () => {
+  it('is at least 10 and half damage rounded down when higher', () => {
+    expect(concentrationSaveDc(8)).toBe(10)
+    expect(concentrationSaveDc(22)).toBe(11)
+  })
+
+  it('ends concentration when damage knocks the character out', () => {
+    const adrik = createDefaultAdrik()
+    adrik.currentHp = 4
+    adrik.concentration = { active: true, spellId: 'a', spellName: 'Faerie Fire', notes: '' }
+    const next = applyDamageToCharacter(adrik, 4)
+    expect(next.currentHp).toBe(0)
+    expect(next.concentration).toEqual(EMPTY_CONCENTRATION)
   })
 })
 

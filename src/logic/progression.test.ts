@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createDefaultAdrik } from '../data/defaults.ts'
+import { createBlankCharacter, createDefaultAdrik } from '../data/defaults.ts'
 import { applyLevelUp, previewLevelUp, xpToNextLevel } from './progression.ts'
 
 describe('level-up', () => {
@@ -33,5 +33,25 @@ describe('level-up', () => {
 
   it('needs 14000 XP to reach level 6', () => {
     expect(xpToNextLevel(5)).toBe(14000)
+  })
+
+  it('does not give a fighter cleric spell slots or Warding Flare', () => {
+    const fighter = createBlankCharacter({
+      name: 'Bram',
+      race: 'Human',
+      className: 'Fighter',
+      subclass: 'Champion',
+      level: 3,
+    })
+    const preview = previewLevelUp(fighter)
+    expect(preview?.automatedClass).toBe('manual')
+    expect(preview?.hitDie).toBe(10)
+    const next = applyLevelUp(fighter, { hpGained: 7, asiNotes: '', notes: '', date: '2026-12-16' })
+    expect(next.identity.level).toBe(4)
+    expect(next.hitDice.die).toBe(10)
+    expect(next.hitDice.max).toBe(4)
+    expect(next.spellSlots[1].max).toBe(0)
+    expect(next.wardingFlare.max).toBe(0)
+    expect(next.channelDivinity.max).toBe(0)
   })
 })

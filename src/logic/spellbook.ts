@@ -5,7 +5,7 @@ import {
 } from '../data/spellLibrary.ts'
 import type { CharacterState } from '../types.ts'
 import { clericCantripsKnown, preparedSpellLimit } from './calculations.ts'
-import { isLightDomain } from './identity.ts'
+import { isCleric, isLightDomain } from './identity.ts'
 
 export function ordinaryPreparedIds(state: CharacterState): string[] {
   return (state.preparedSpellIds ?? []).filter((id) => {
@@ -27,6 +27,7 @@ export function cantripCount(state: CharacterState): number {
 }
 
 export function cantripLimit(state: CharacterState): number {
+  if (!isCleric(state)) return Number.MAX_SAFE_INTEGER
   return clericCantripsKnown(state.identity.level)
 }
 

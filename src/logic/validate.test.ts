@@ -66,6 +66,36 @@ describe('backup import', () => {
     }
   })
 
+  it('keeps an empty fighter sheet empty', () => {
+    const backup = {
+      version: 3,
+      savedAt: '2026-12-16T00:00:00.000Z',
+      app: 'adrik-table',
+      character: {
+        identity: { name: 'Bram', race: 'Human', className: 'Fighter', subclass: 'Champion', level: 3 },
+        abilities: { str: 16, dex: 14, con: 15, int: 8, wis: 10, cha: 10 },
+        maxHp: 28,
+        currentHp: 28,
+        ac: 16,
+        spells: [],
+        equipment: [],
+        spellSlots: {},
+        wardingFlare: { max: 0, used: 0 },
+        channelDivinity: { max: 0, used: 0 },
+        hitDice: { die: 10, max: 3, used: 0 },
+      },
+    }
+    const result = validateBackup(backup)
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.character.identity.name).toBe('Bram')
+      expect(result.character.equipment).toEqual([])
+      expect(result.character.spells).toEqual([])
+      expect(result.character.wardingFlare.max).toBe(0)
+      expect(result.character.hitDice.die).toBe(10)
+    }
+  })
+
   it('keeps Light Domain spells locked after import', () => {
     const backup = toBackup(createDefaultAdrik(), new Date().toISOString())
     backup.character.spells = backup.character.spells.filter((s) => s.kind !== 'domain')

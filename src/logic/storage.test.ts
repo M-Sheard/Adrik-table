@@ -10,6 +10,7 @@ import {
 } from './characterLibrary.ts'
 import {
   LIBRARY_STORAGE_KEY,
+  clearLibraryForTests,
   loadCharacter,
   loadLibrary,
   saveCharacter,
@@ -19,8 +20,7 @@ import {
 
 describe('local persistence', () => {
   afterEach(() => {
-    localStorage.removeItem(STORAGE_KEY)
-    localStorage.removeItem(LIBRARY_STORAGE_KEY)
+    clearLibraryForTests()
   })
 
   it('round-trips HP changes', () => {
@@ -101,5 +101,13 @@ describe('local persistence', () => {
       true,
     )
     expect(toBackup(createDefaultAdrik(), 't').app).toBe('adrik-companion')
+  })
+
+  it('does not replace a corrupt library with a silent Adrik-only save', () => {
+    localStorage.setItem(LIBRARY_STORAGE_KEY, '{not json')
+    const loaded = loadLibrary()
+    expect(loaded.corrupt).toBe(true)
+    expect(loaded.corruptRaw).toBe('{not json')
+    expect(localStorage.getItem(LIBRARY_STORAGE_KEY)).toBe('{not json')
   })
 })

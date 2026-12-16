@@ -44,6 +44,20 @@ export function setTempHp(amount: number): number {
   return Math.max(0, Math.floor(amount))
 }
 
+/** 2014: temporary hit points do not stack. Choose keep or replace when some already exist. */
+export type TempHpChoice = 'keep' | 'replace'
+
+export function needsTempHpChoice(current: number): boolean {
+  return Math.max(0, Math.floor(current)) > 0
+}
+
+export function applyTempHp(current: number, incoming: number, choice: TempHpChoice = 'replace'): number {
+  const next = Math.max(0, Math.floor(incoming))
+  const now = Math.max(0, Math.floor(current))
+  if (now <= 0) return next
+  return choice === 'keep' ? now : next
+}
+
 export function spendSpellSlot(
   slots: CharacterState['spellSlots'],
   level: SpellSlotLevel,
@@ -188,28 +202,56 @@ export function clampDeathSaves(saves: DeathSaves): DeathSaves {
 export function applyDeathSave(saves: DeathSaves, outcome: DeathSaveOutcome): DeathSaves {
   if (saves.stable || saves.failures >= 3 || saves.successes >= 3) return clampDeathSaves(saves)
   if (outcome.kind === 'critical-success') {
-    return { successes: 3, failures: saves.failures, stable: true }
+    return { ...EMPTY_DEATH_SAVES }
   }
   if (outcome.kind === 'critical-failure') {
-    return clampDeathSaves({ ...saves, failures: saves.failures + 2 })
+    return clampDeathSaves({ ...saves, failures: saves.failures + 2, stable: false })
   }
   if (outcome.kind === 'success') {
     return clampDeathSaves({ ...saves, successes: saves.successes + 1 })
   }
-  return clampDeathSaves({ ...saves, failures: saves.failures + 1 })
+  return clampDeathSaves({ ...saves, failures: saves.failures + 1, stable: false })
 }
 
-export function applyDamageToCharacter(state: CharacterState, amount: number): CharacterState {
+export function applyDeathSaveToCharacter(state: CharacterState, outcome: DeathSaveOutcome): CharacterState {
+  if (outcome.kind === 'critical-success') {
+    return {
+      ...state,
+      currentHp: Math.max(1, state.currentHp),
+      deathSaves: { ...EMPTY_DEATH_SAVES },
+    }
+  }
+  return {
+    ...state,
+    deathSaves: applyDeathSave(state.deathSaves, outcome),
+  }
+}
+
+export type DamageApplyOptions = {
+  /** 2014: a critical hit against a creature at 0 HP counts as two failed death saves. */
+  critical?: boolean
+}
+
+export function applyDamageToCharacter(
+  state: CharacterState,
+  amount: number,
+  options: DamageApplyOptions = {},
+): CharacterState {
   const wasAtZero = state.currentHp <= 0
   const next = applyDamage(state.currentHp, state.tempHp, amount)
   let deathSaves = state.deathSaves
+  let concentration = state.concentration
   if (wasAtZero && amount > 0 && next.currentHp === 0) {
-    deathSaves = clampDeathSaves({ ...deathSaves, failures: deathSaves.failures + 1, stable: false })
+    const extra = options.critical ? 2 : 1
+    deathSaves = clampDeathSaves({ ...deathSaves, failures: deathSaves.failures + extra, stable: false })
   }
   if (!wasAtZero && next.currentHp === 0) {
     deathSaves = { ...EMPTY_DEATH_SAVES }
     if (next.overflow >= state.maxHp) {
       deathSaves = { successes: 0, failures: 3, stable: false }
+    }
+    if (concentration.active) {
+      concentration = { ...EMPTY_CONCENTRATION }
     }
   }
   return {
@@ -217,6 +259,7 @@ export function applyDamageToCharacter(state: CharacterState, amount: number): C
     currentHp: next.currentHp,
     tempHp: next.tempHp,
     deathSaves,
+    concentration,
   }
 }
 

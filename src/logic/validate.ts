@@ -1,5 +1,6 @@
-import { createDefaultAdrik, DOMAIN_SPELL_IDS } from '../data/defaults.ts'
+import { createBlankCharacter, createDefaultAdrik, DOMAIN_SPELL_IDS } from '../data/defaults.ts'
 import { emptyLibrarySpell, isDomainSpellId, matchLibraryIdByName } from '../data/spellLibrary.ts'
+import { hitDieForClass, isLightDomain } from './identity.ts'
 import type {
   Ability,
   BackupFile,
@@ -100,13 +101,31 @@ function ensureDomainSpells(spells: Spell[]): Spell[] {
   return next
 }
 
+/** Original Adrik saves, including incomplete v1 files. Never treat a named other character as Adrik. */
+export function looksLikeAdrik(raw: Record<string, unknown>): boolean {
+  const identity = isRecord(raw.identity) ? raw.identity : {}
+  const name = typeof identity.name === 'string' ? identity.name.trim() : ''
+  if (name === 'Adrik Frostbeard') return true
+  if (name) return false
+  return asNumber(raw.ac, 0) === 18 && asNumber(raw.maxHp, 0) === 38
+}
+
 export function parseCharacter(raw: unknown, errors: string[]): CharacterState | null {
   if (!isRecord(raw)) {
     errors.push('Character data is missing.')
     return null
   }
-  const fallback = createDefaultAdrik()
   const identityRaw = isRecord(raw.identity) ? raw.identity : {}
+  const adrikSheet = looksLikeAdrik(raw)
+  const fallback = adrikSheet
+    ? createDefaultAdrik()
+    : createBlankCharacter({
+        name: asString(identityRaw.name, 'Unnamed character'),
+        race: asString(identityRaw.race),
+        className: asString(identityRaw.className),
+        subclass: asString(identityRaw.subclass),
+        level: Math.max(1, Math.min(20, Math.floor(asNumber(identityRaw.level, 1)))),
+      })
   const abilitiesRaw = isRecord(raw.abilities) ? raw.abilities : {}
   const abilities = { ...fallback.abilities }
   for (const ability of ABILITIES) {
@@ -172,6 +191,10 @@ export function parseCharacter(raw: unknown, errors: string[]): CharacterState |
     'treasure',
     'other',
   ]
+  if (raw.equipment !== undefined && !Array.isArray(raw.equipment)) {
+    errors.push('Equipment must be a list.')
+    return null
+  }
   const equipment = Array.isArray(raw.equipment)
     ? raw.equipment
         .filter(isRecord)
@@ -216,9 +239,12 @@ export function parseCharacter(raw: unknown, errors: string[]): CharacterState |
   const warding = isRecord(raw.wardingFlare) ? raw.wardingFlare : {}
   const channel = isRecord(raw.channelDivinity) ? raw.channelDivinity : {}
   const hitDiceRaw = isRecord(raw.hitDice) ? raw.hitDice : {}
-  const wardingMax = Math.max(0, Math.floor(asNumber(warding.max, 4)))
-  const channelMax = Math.max(0, Math.floor(asNumber(channel.max, 1)))
-  const hitMax = Math.max(0, Math.floor(asNumber(hitDiceRaw.max, 5)))
+  const wardingMax = Math.max(0, Math.floor(asNumber(warding.max, fallback.wardingFlare.max)))
+  const channelMax = Math.max(0, Math.floor(asNumber(channel.max, fallback.channelDivinity.max)))
+  const parsedLevel = Math.max(1, Math.min(20, Math.floor(asNumber(identityRaw.level, fallback.identity.level))))
+  const parsedClass = asString(identityRaw.className, fallback.identity.className)
+  const hitMax = Math.max(0, Math.floor(asNumber(hitDiceRaw.max, fallback.hitDice.max || parsedLevel)))
+  const hitDie = Math.max(4, Math.floor(asNumber(hitDiceRaw.die, fallback.hitDice.die || hitDieForClass(parsedClass))))
 
   const concentrationRaw = isRecord(raw.concentration) ? raw.concentration : {}
   const deathRaw = isRecord(raw.deathSaves) ? raw.deathSaves : {}
@@ -334,14 +360,14 @@ export function parseCharacter(raw: unknown, errors: string[]): CharacterState |
       }))
     : []
 
-  const character: CharacterState = {
+  let character: CharacterState = {
     version: DATA_VERSION,
     identity: {
       name: asString(identityRaw.name, fallback.identity.name),
       race: asString(identityRaw.race, fallback.identity.race),
       className: asString(identityRaw.className, fallback.identity.className),
       subclass: asString(identityRaw.subclass, fallback.identity.subclass),
-      level: Math.max(1, Math.min(20, Math.floor(asNumber(identityRaw.level, 5)))),
+      level: parsedLevel,
       deity: asString(identityRaw.deity, fallback.identity.deity),
       campaign: asString(identityRaw.campaign, fallback.identity.campaign),
       background: asString(identityRaw.background),
@@ -364,15 +390,15 @@ export function parseCharacter(raw: unknown, errors: string[]): CharacterState |
     maxHp,
     currentHp: Math.min(maxHp, Math.max(0, Math.floor(asNumber(raw.currentHp, maxHp)))),
     tempHp: Math.max(0, Math.floor(asNumber(raw.tempHp, 0))),
-    ac: Math.floor(asNumber(raw.ac, 18)),
-    speed: Math.max(0, Math.floor(asNumber(raw.speed, 30))),
+    ac: Math.floor(asNumber(raw.ac, fallback.ac)),
+    speed: Math.max(0, Math.floor(asNumber(raw.speed, fallback.speed))),
     initiativeOverride: asNullableNumber(raw.initiativeOverride),
     spellSaveDcOverride: asNullableNumber(raw.spellSaveDcOverride),
     spellAttackOverride: asNullableNumber(raw.spellAttackOverride),
     proficiencyOverride: asNullableNumber(raw.proficiencyOverride),
     overrides: {
-      ac: asBool(overridesRaw.ac, true),
-      speed: asBool(overridesRaw.speed, true),
+      ac: asBool(overridesRaw.ac, fallback.overrides.ac),
+      speed: asBool(overridesRaw.speed, fallback.overrides.speed),
       initiative: asBool(overridesRaw.initiative, false),
       spellSaveDc: asBool(overridesRaw.spellSaveDc, false),
       spellAttack: asBool(overridesRaw.spellAttack, false),
@@ -381,7 +407,7 @@ export function parseCharacter(raw: unknown, errors: string[]): CharacterState |
     },
     savingThrowProficiency,
     skillProficiency,
-    spells: ensureDomainSpells(spells),
+    spells,
     preparedSpellIds,
     knownCantripIds,
     customLibrarySpells,
@@ -396,11 +422,11 @@ export function parseCharacter(raw: unknown, errors: string[]): CharacterState |
       used: Math.min(channelMax, Math.max(0, Math.floor(asNumber(channel.used, 0)))),
     },
     hitDice: {
-      die: Math.max(4, Math.floor(asNumber(hitDiceRaw.die, 8))),
+      die: hitDie,
       max: hitMax,
       used: Math.min(hitMax, Math.max(0, Math.floor(asNumber(hitDiceRaw.used, 0)))),
     },
-    equipment: equipment.length ? equipment : fallback.equipment,
+    equipment,
     extraWeapons,
     conditions,
     conditionNotes: asString(raw.conditionNotes),
@@ -444,6 +470,10 @@ export function parseCharacter(raw: unknown, errors: string[]): CharacterState |
     },
   }
 
+  if (isLightDomain(character)) {
+    character = { ...character, spells: ensureDomainSpells(character.spells) }
+  }
+
   return character
 }
 
@@ -457,8 +487,8 @@ export function validateBackup(raw: unknown): ValidateResult {
   }
 
   const payload = isRecord(raw.character) ? raw.character : raw
-  if (raw.app && raw.app !== 'adrik-companion') {
-    errors.push('This file does not look like an Adrik Companion backup.')
+  if (raw.app && raw.app !== 'adrik-companion' && raw.app !== 'adrik-table') {
+    errors.push('This file does not look like an Adrik Table or Adrik Companion backup.')
   }
   const version = typeof raw.version === 'number' ? raw.version : payload.version
   if (typeof version === 'number' && version > DATA_VERSION) {
@@ -495,11 +525,13 @@ export function migrateCharacter(character: CharacterState): CharacterState {
     journal: character.journal ?? { storySoFar: '', sessions: [] },
     progression: character.progression ?? { mode: 'xp', xp: 0, milestoneNotes: '', history: [] },
     preparedSpellIds: character.preparedSpellIds ?? [],
-    knownCantripIds: character.knownCantripIds ?? ['light', 'sacred-flame', 'thaumaturgy'],
+    knownCantripIds:
+      character.knownCantripIds ??
+      (isLightDomain(character) ? ['light', 'sacred-flame', 'thaumaturgy'] : []),
     customLibrarySpells: character.customLibrarySpells ?? [],
     spellNotes: character.spellNotes ?? {},
-    spells: ensureDomainSpells(character.spells).map((s) =>
-      DOMAIN_SPELL_IDS.includes(s.id as (typeof DOMAIN_SPELL_IDS)[number])
+    spells: (isLightDomain(character) ? ensureDomainSpells(character.spells) : character.spells).map((s) =>
+      isLightDomain(character) && DOMAIN_SPELL_IDS.includes(s.id as (typeof DOMAIN_SPELL_IDS)[number])
         ? { ...s, kind: 'domain' as const, locked: true, prepared: true }
         : s,
     ),
